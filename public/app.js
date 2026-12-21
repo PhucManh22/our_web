@@ -1,7 +1,8 @@
 const { startDate, apiBase, music: musicFile } = window.OUR_WEB;
 const $ = (id) => document.getElementById(id);
-const isNativeApp = window.Capacitor?.isNativePlatform?.() === true || location.protocol === 'capacitor:' || (location.hostname === 'localhost' && location.protocol === 'https:');
-const isAppShell = isNativeApp || window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+const isNativeApp = nativePlatform;
+const isAppShell = standalone;
+let web;
 if (isAppShell) document.body.classList.add('native-app');
 if (!isNativeApp && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   navigator.serviceWorker.register('sw.js').catch((error) => console.warn('Không đăng ký được service worker:', error));
@@ -606,9 +607,9 @@ function setViewMode(mode) {
   viewMode = mode;
   const is3d = mode === '3d';
   $('view3dBtn')?.classList.toggle('active', is3d);
-  $('view3dBtn')?.setAttribute('aria-selected', String(is3d));
+  $('view3dBtn')?.setAttribute(web ? 'aria-pressed' : 'aria-selected', String(is3d));
   $('viewGridBtn')?.classList.toggle('active', !is3d);
-  $('viewGridBtn')?.setAttribute('aria-selected', String(!is3d));
+  $('viewGridBtn')?.setAttribute(web ? 'aria-pressed' : 'aria-selected', String(!is3d));
   const empty = !photoState.list.length;
   $('coverflowSection').hidden = !is3d || empty;
   $('gridSection').hidden = is3d || empty;
@@ -621,13 +622,23 @@ function render() {
   photoState.list = album ? photoState.all.filter(p => ids.has(p.id)).sort((a,b) => tsOf(b) - tsOf(a) || a.id.localeCompare(b.id)) : [];
   $('photoCount').textContent = `${photoState.all.length} khoảnh khắc`;
   $('activeMonthView').hidden = !album;
+  if (web) {
+    $('selectBtn').hidden = !photoState.list.length;
+    if (!album && selecting) setSelecting(false);
+  }
   if (!album) return;
   $('activeMonthTitle').textContent = album.title;
   $('activeMonthCount').textContent = `${photoState.list.length} khoảnh khắc`;
   $('albumEmpty').hidden = photoState.list.length > 0;
-  $('view3dBtn').onclick = () => setViewMode('3d');
+  $('view3dBtn').onclick = () => {
+    if (web && viewMode !== '3d' && photoState.list.length) {
+      if (selecting) setSelecting(false);
+      initMonthCoverflow(photoState.list);
+    }
+    setViewMode('3d');
+  };
   $('viewGridBtn').onclick = () => setViewMode('grid');
-  if (photoState.list.length) initMonthCoverflow(photoState.list);
+  if (photoState.list.length && (!web || viewMode === '3d')) initMonthCoverflow(photoState.list);
   else $('coverflow').replaceChildren();
   renderMonthGrid(photoState.list);
   setViewMode(viewMode);
@@ -642,7 +653,7 @@ function renderMonthGrid(photos) {
   gridContainer.appendChild(grid);
   photoState.activeGrid = grid;
   photoState.activePhotos = photos;
-  layoutGrids();
+  if (!web) layoutGrids();
 }
 
 const colCount = () => (innerWidth < 600 ? 2 : innerWidth < 900 ? 3 : 4);
@@ -651,6 +662,10 @@ function layoutGrids() {
   if (!photoState.activeGrid || !photoState.activePhotos) return;
   const n = colCount();
   photoState.cols = n;
+  if (web) {
+    photoState.activeGrid.className = 'date-groups';
+    return web.grid(photoState.activeGrid, photoState.activePhotos, n, makeTile);
+  }
   const cols = Array.from({ length: n }, () => Object.assign(document.createElement('div'), { className: 'col' }));
   const heights = Array(n).fill(0);
   photoState.activePhotos.forEach((p) => {
@@ -674,12 +689,12 @@ function makeTile(p, index) {
   img.loading = 'lazy'; img.decoding = 'async';
   img.addEventListener('load', () => img.classList.add('loaded'));
   setMedia(img, `thumb/${p.id}.webp`);
-  if (img.complete) img.classList.add('loaded');
+  if (img.complete && (!web || img.naturalWidth)) img.classList.add('loaded');
   btn.append(img);
   btn.dataset.id = p.id;
   if (selected.has(p.id)) btn.classList.add('selected');
   btn.addEventListener('click', () => (selecting ? toggleSelect(p, btn) : openLightbox(index)));
-  if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  if (!web && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     btn.addEventListener('mousemove', (e) => {
       const rect = btn.getBoundingClientRect();
       const x = (e.clientX - rect.left) / rect.width - 0.5;
@@ -709,6 +724,13 @@ function ensureCoverflowPool() {
   cfPool = offsets.map((offset, slotIdx) => {
     const el = document.createElement('div');
     el.className = 'cf-item';
+    if (web) {
+      el.setAttribute('role','button');
+      el.onkeydown = e => {
+        if (['Enter',' '].includes(e.key)) { e.preventDefault(); el.click(); }
+      };
+      el.setAttribute('aria-label','Mở ảnh');
+    }
     const img = document.createElement('img');
     img.loading = 'eager';
     img.decoding = 'async';
@@ -795,6 +817,7 @@ function updatePoolCards(dragShift = 0) {
     const effectiveOffset = node.offset + dragShift;
     const style = calculate3DTransform(effectiveOffset);
 
+    if (web) node.el.tabIndex = node.offset === 0 ? 0 : -1;
     if (virtualIdx < 0 || virtualIdx >= total) {
       node.el.style.opacity = '0';
       node.el.style.pointerEvents = 'none';
@@ -941,6 +964,7 @@ function updateSelectBar() {
 }
 function setSelecting(on) {
   selecting = on;
+  if (on && web) { setViewMode('grid'); $('activeMonthView').scrollIntoView(); }
   selected.clear();
   document.body.classList.toggle('selecting', on);
   $('selectBar').hidden = !on;
@@ -956,10 +980,10 @@ function toggleSelect(p, btn) {
 
 $('selectBtn').addEventListener('click', () => setSelecting(!selecting));
 $('selectCancel').addEventListener('click', () => setSelecting(false));
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && selecting && !lb.open) setSelecting(false); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && selecting && !lb.open && !(web && document.querySelector('dialog[open]'))) setSelecting(false); });
 $('selectDelete').addEventListener('click', async () => {
   const list = [...selected.values()];
-  if (!list.length || !confirm(`Xoá vĩnh viễn ${list.length} ảnh (cả ảnh gốc trên R2)?\n${photoUsage(list)}\nKhông khôi phục được.`)) return;
+  if (!list.length || !await confirmRemoval(`Xoá vĩnh viễn ${list.length} ảnh (cả ảnh gốc trên R2)?\n${photoUsage(list)}\nKhông khôi phục được.`)) return;
   $('selectDelete').disabled = true;
   try { await deletePhotos(list); setSelecting(false); }
   catch (e) { alert(e.message); updateSelectBar(); }
@@ -1047,6 +1071,7 @@ async function handleFiles(files) {
   const list = [...files].filter((f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name));
   if (!list.length) return;
   const panel = $('uploadPanel'), ul = $('uploadList');
+  if (web) $('uploadBtn').disabled = true;
   panel.hidden = false; ul.replaceChildren();
   const rows = list.map((f) => {
     const li = document.createElement('li');
@@ -1071,6 +1096,7 @@ async function handleFiles(files) {
       setTitle();
     }
   }));
+  if (web) $('uploadBtn').disabled = false;
   if (ok) render();
   if (!failed) panelTimer = setTimeout(() => { panel.hidden = true; }, 3000); // thành công hết thì tự ẩn; có lỗi thì giữ lại để đọc
 }
@@ -1087,6 +1113,7 @@ function showPhoto(i) {
   const list = photoState.list;
   lbIndex = (i + list.length) % list.length;
   const p = list[lbIndex];
+  web?.resetZoom();
   const img = $('lbImg');
   img.alt = p.caption || '';
   setMedia(img, `thumb/${p.id}.webp`);
@@ -1127,7 +1154,7 @@ lb.addEventListener('keydown', (e) => {
 let touchX = null;
 lb.addEventListener('touchstart', (e) => { touchX = e.touches[0].clientX; }, { passive: true });
 lb.addEventListener('touchend', (e) => {
-  if (touchX === null) return;
+  if (touchX === null || lb.querySelector('.enlarged')) return;
   const dx = e.changedTouches[0].clientX - touchX;
   if (Math.abs(dx) > 50) showPhoto(lbIndex + (dx < 0 ? 1 : -1));
   touchX = null;
@@ -1135,7 +1162,7 @@ lb.addEventListener('touchend', (e) => {
 
 $('lbDelete').addEventListener('click', async () => {
   const p = photoState.list[lbIndex];
-  if (!p || !confirm(`Xoá vĩnh viễn ảnh này (cả ảnh gốc trên R2)?\n${photoUsage([p])}\nKhông khôi phục được.`)) return;
+  if (!p || !await confirmRemoval(`Xoá vĩnh viễn ảnh này (cả ảnh gốc trên R2)?\n${photoUsage([p])}\nKhông khôi phục được.`)) return;
   try { lb.close(); await deletePhotos([p]); }
   catch (e) { alert(e.message); }
 });
@@ -1175,7 +1202,7 @@ function renderNotes(notes) {
       const del = document.createElement('button');
       del.type = 'button'; del.className = 'del'; del.textContent = 'Xoá';
       del.addEventListener('click', async () => {
-        if (!confirm('Xoá thư này?')) return;
+        if (!await confirmRemoval('Xoá thư này?')) return;
         try { await api('DELETE', { query: `?id=${n.id}` }); await refreshNotes(); }
         catch (e) { showError($('noteError'), e.message); }
       });
@@ -1207,7 +1234,7 @@ $('lockForm').addEventListener('submit', async (e) => {
     setUnlocked(true);
     renderNotes(notes);
   } catch (err) {
-    showError($('lockError'), err.status === 401 ? 'Sai mật khẩu rồi 🥺' : err.message);
+    showError($('lockError'), err.status === 401 ? (web ? 'Mật khẩu chưa đúng. Thử lại nhé.' : 'Sai mật khẩu rồi 🥺') : err.message);
   }
 });
 
@@ -1285,7 +1312,15 @@ window.enter = enter;
 
 function showLock(message) {
   document.body.classList.add('locked');
-  $('lockMsg').textContent = message;
+  if (web) {
+    document.querySelectorAll('dialog[open]').forEach(d => d.close());
+    $('loginPass').type = 'password';
+    const toggle = document.querySelector('.password-wrap button');
+    toggle.classList.remove('visible');
+    toggle.setAttribute('aria-label','Hiện mật khẩu');
+    music.pause();
+  }
+  $('lockMsg').textContent = web && message === 'Nhập mật khẩu để vào.' ? 'Một cuốn album, hai trái tim.' : message;
   $('loginPass').focus();
 }
 
@@ -1310,7 +1345,7 @@ $('loginForm').addEventListener('submit', async (e) => {
     $('loginPass').value = '';
     enter();
   } catch (err) {
-    showError($('loginError'), err.status === 401 ? 'Sai mật khẩu rồi 🥺' : err.message);
+    showError($('loginError'), err.status === 401 ? (web ? 'Mật khẩu chưa đúng. Thử lại nhé.' : 'Sai mật khẩu rồi 🥺') : err.message);
   } finally { btn.disabled = false; }
 });
 
@@ -1334,7 +1369,7 @@ $('pwForm').addEventListener('submit', async (e) => {
   } finally { $('pwSave').disabled = false; }
 });
 
-checkGate();
+
 
 
 /* ---------- Các cột mốc và nhật ký ---------- */
@@ -1354,15 +1389,27 @@ async function loadMemories() {
   $('timelineStatus').textContent = 'Đang tải các sự kiện…';
   try {
     const result = await authApiRaw('/api/memories');
+    if (web) delete $('timelineStatus').dataset.failed;
     memoryEvents = result.events; memoryDiaries = result.diaries;
     renderTimeline();
     if (activeEvent && $('eventDialog').open) renderEvent(activeEvent);
-  } catch (err) { $('timelineStatus').textContent = `Không tải được sự kiện: ${err.message}`; }
+  } catch (err) {
+    const status = $('timelineStatus');
+    status.textContent = `Không tải được sự kiện: ${err.message}`;
+    if (web) {
+      status.dataset.failed = 'true';
+      status.append(' ', memoryButton('Thử lại', async () => {
+        await loadMemories();
+        updateLibraryFilters();
+      }));
+    }
+  }
 }
 function renderTimeline() {
+  if (web && $('timelineStatus').dataset.failed) return;
   const list = $('timelineList'); list.replaceChildren();
-  $('timelineStatus').textContent = memoryEvents.length ? '' : 'Chưa có sự kiện nào.';
-  for (const event of memoryEvents) {
+  $('timelineStatus').textContent = memoryEvents.length ? '' : (web ? 'Câu chuyện bắt đầu từ một ngày đáng nhớ. Thêm ngày đầu tiên của hai bạn nhé.' : 'Chưa có sự kiện nào.');
+  for (const [index,event] of memoryEvents.entries()) {
     const card = node('article', null, 'timeline-card');
     const image = document.createElement('img'); image.alt = ''; image.loading = 'lazy';
     const linked = event.cover_photo_id ? {photo_id:event.cover_photo_id} : library.links.find(l => l.kind === 'event' && l.target_id === event.id);
@@ -1370,6 +1417,7 @@ function renderTimeline() {
     const frame = node('div', null, 'timeline-photo'); frame.append(image);
     card.append(frame, node('h3', event.title), node('p', event.description, 'muted'), node('p', displayDate(event.event_date), 'memory-date'));
     card.append(memoryButton('Xem kỷ niệm →', () => { activeEvent = event.id; renderEvent(event.id); $('eventDialog').showModal(); }));
+    web?.timeline(card,event,memoryDiaries,memoryEvents[index-1]);
     list.append(card);
   }
   const now = new Date(), vnToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
@@ -1451,7 +1499,7 @@ memoryForm.addEventListener('submit', async (e) => {
   finally { submit.disabled = false; }
 });
 async function deleteMemory(type, id) {
-  if (!confirm(type === 'event' ? 'Xoá sự kiện và tất cả nhật ký thuộc sự kiện này?' : 'Xoá nhật ký này?')) return;
+  if (!await confirmRemoval(type === 'event' ? 'Xoá sự kiện và tất cả nhật ký thuộc sự kiện này?' : 'Xoá nhật ký này?')) return;
   try { await authApiRaw('/api/memories', { method: 'POST', body: { type, action: 'delete', id } }); await loadMemories(); await loadLibrary(); }
   catch (err) { alert(`Không xoá được: ${err.message}`); }
 }
@@ -1472,7 +1520,12 @@ async function loadLibrary() {
     }
     updateLibraryFilters(); renderTimeline(); renderTrips(); renderLetters(); renderAlbums(); render();
     if (activeEvent && $('eventDialog').open) renderEvent(activeEvent);
-  } catch (err) { renderTrips(); $('mapStatus').textContent = `Không tải được dữ liệu chuyến đi: ${err.message}`; $('letterStatus').textContent = `Không tải được thư: ${err.message}`; }
+  } catch (err) {
+    if (web) {
+      $('albumList').setAttribute('aria-busy','false');
+      $('albumFilterStatus').replaceChildren('Không tải được album. ',memoryButton('Thử lại',loadLibrary));
+    }
+    renderTrips(); $('mapStatus').textContent = `Không tải được dữ liệu chuyến đi: ${err.message}`; $('letterStatus').textContent = `Không tải được thư: ${err.message}`; }
 }
 function photoLinkedTo(p, kind, id) {
   if (!id) return true;
@@ -1511,12 +1564,16 @@ function renderTrips() {
   for (const trip of trips) {
     const card = node('article',null,'timeline-card');
     card.append(node('p',displayDate(trip.start_date),'memory-date'),node('h3',trip.name),node('p',trip.description,'muted'), memoryButton('Xem hành trình →',() => openTrip(trip.id)));
+    web?.trip(card,trip,library);
     list.append(card);
   }
+  if (!window.L && web) return web.map.failed();
   if (!window.L) { $('mapStatus').textContent = 'Không tải được bản đồ. Các chuyến đi vẫn hiển thị bên dưới.'; return; }
   if (!mapInstance) {
-    mapInstance = L.map('memoryMap', { scrollWheelZoom:true }).setView([16.05,107.8],5);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(mapInstance);
+    mapInstance = L.map('memoryMap', { scrollWheelZoom:!web }).setView([16.05,107.8],5);
+    const layer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'});
+    web?.map.watch(layer);
+    layer.addTo(mapInstance);
     mapMarkers = L.layerGroup().addTo(mapInstance);
     mapInstance.on('click', e => { if (libraryEdit?.type === 'location' && libraryDialog.open) { libraryForm.elements.latitude.value = e.latlng.lat.toFixed(6); libraryForm.elements.longitude.value = e.latlng.lng.toFixed(6); } });
   }
@@ -1524,8 +1581,10 @@ function renderTrips() {
   const ids = new Set(trips.map(t=>t.id)); let count = 0;
   for (const loc of library.locations.filter(l=>ids.has(l.trip_id) && l.latitude != null && l.longitude != null)) {
     const marker = L.marker([loc.latitude,loc.longitude], { icon: L.divIcon({className:'heart-marker', html:'♥', iconSize:[34,34], iconAnchor:[17,17]}) }).addTo(mapMarkers);
+    if (web) marker.getElement()?.setAttribute('aria-label',loc.name);
     const content = node('div'); content.append(node('strong',loc.name),document.createElement('br'),memoryButton('Xem địa điểm',() => openLocation(loc.id))); marker.bindPopup(content); count++;
   }
+  if (web && count) mapInstance.fitBounds(L.featureGroup(mapMarkers.getLayers()).getBounds(),{padding:[36,36],maxZoom:12});
   $('mapStatus').textContent = count ? `${count} địa điểm trên bản đồ` : 'Chưa có địa điểm có toạ độ.';
 }
 function detailOpen() { if (!$('libraryDetailDialog').open) $('libraryDetailDialog').showModal(); }
@@ -1584,7 +1643,7 @@ function openLocation(id) {
 }
 function renderLetters() {
   const list=$('letterList'); list.replaceChildren(); $('letterStatus').textContent=library.letters.length ? '' : 'Chưa có thư nào. Viết cho nhau một lá thư nhé.';
-  for(const l of library.letters) { const card=node('article',null,'letter-card'); card.append(node('div','✉','letter-icon'),node('h3',l.title),node('p',`${l.sender} → ${l.recipient} · ${displayDate(l.written_date)}`,'muted small'),node('p',l.locked ? `Mở vào ${displayDate(l.open_date)}` : l.status === 'draft' ? 'Bản nháp' : 'Thư nhỏ','memory-date'),memoryButton(l.locked?'Chưa đến ngày mở':'Mở thư',()=>openLetter(l.id))); list.append(card); }
+  for(const l of library.letters) { const card=node('article',null,'letter-card'); card.append(node('div','✉','letter-icon'),node('h3',l.title),node('p',`${l.sender} → ${l.recipient} · ${displayDate(l.written_date)}`,'muted small'),node('p',l.locked ? `Mở vào ${displayDate(l.open_date)}` : l.status === 'draft' ? 'Bản nháp' : 'Thư nhỏ','memory-date'),memoryButton(l.locked?'Chưa đến ngày mở':'Mở thư',()=>openLetter(l.id))); web?.letter(card,l); list.append(card); }
 }
 function openLetter(id) {
   const l=library.letters.find(x=>x.id===id); if(!l) return;
@@ -1614,7 +1673,7 @@ function openLibraryForm(type,item={}) {
     input.name=name; input.required=!!required;
     const initial=item[name] ?? (name==='written_date' ? new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()) : '');
     if (typeName==='date') { input.placeholder='DD/MM/YYYY'; input.inputMode='numeric'; input.maxLength=10; input.dataset.dateField='true'; input.value=initial ? initial.split('-').reverse().join('/') : ''; input.addEventListener('input', () => { const digits=input.value.replace(/\D/g,'').slice(0,8); input.value=digits.replace(/^(\d{2})(?=\d)/,'$1/').replace(/^(\d{2}\/\d{2})(?=\d)/,'$1/'); }); }
-    else input.value=initial;
+    else input.value=web && typeName==='status' && !initial ? 'draft' : initial;
     wrap.append(input); fields.append(wrap);
   }
   if (type === 'trip' && !item.id) {
@@ -1687,7 +1746,7 @@ libraryForm.addEventListener('submit',async e=>{
   catch(err) { $('libraryError').textContent=err.message; $('libraryError').hidden=false; } finally { submit.disabled=false; }
 });
 async function deleteLibrary(type,id) {
-  if(!confirm(type==='trip'?'Xoá chuyến đi và các địa điểm? Ảnh vẫn được giữ trong album.':`Xoá ${type==='letter'?'thư':'địa điểm'} này? Ảnh liên quan vẫn được giữ trong album.`)) return;
+  if(!await confirmRemoval(type==='trip'?'Xoá chuyến đi và các địa điểm? Ảnh vẫn được giữ trong album.':`Xoá ${type==='letter'?'thư':'địa điểm'} này? Ảnh liên quan vẫn được giữ trong album.`)) return;
   try { await libraryPost({type,id,action:'delete'}); $('libraryDetailDialog').close(); await loadLibrary(); } catch(err) { alert(err.message); }
 }
 function openPhotoLinks(kind,id) { linkTarget={kind,id}; $('linkedUpload').multiple = kind !== 'cover'; $('photoLinkHelp').textContent = kind === 'cover' ? 'Chọn một ảnh có sẵn hoặc tải ảnh mới làm avatar sự kiện.' : kind === 'album' ? 'Chọn ảnh có sẵn hoặc tải thêm ảnh vào album này.' : 'Chọn ảnh có sẵn hoặc tải ảnh mới để liên kết.'; $('photoLinkStatus').textContent=''; renderPhotoLinks(); $('photoLinkDialog').showModal(); }
@@ -1747,7 +1806,7 @@ async function renderAssets() {
       row.append(memoryButton('Mở / tải',async()=>{
         try { const response=await assetRequest(`?id=${encodeURIComponent(a.id)}`), blob=await response.blob(), url=URL.createObjectURL(blob); const link=document.createElement('a'); link.href=url; link.download=a.filename; link.click(); setTimeout(()=>URL.revokeObjectURL(url),60000); }
         catch(err){ $('assetStatus').textContent=err.message; }
-      }),memoryButton('Xoá',async()=>{ if(!confirm(`Xoá tệp ${a.filename}?`)) return; try { await assetRequest('?action=delete',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:a.id})}); await renderAssets(); } catch(err) { $('assetStatus').textContent=err.message; } },'link danger')); list.append(row);
+      }),memoryButton('Xoá',async()=>{ if(!await confirmRemoval(`Xoá tệp ${a.filename}?`)) return; try { await assetRequest('?action=delete',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:a.id})}); await renderAssets(); } catch(err) { $('assetStatus').textContent=err.message; } },'link danger')); list.append(row);
     }
   } catch(err) { $('assetStatus').textContent=err.message; }
 }
@@ -1774,19 +1833,27 @@ function albumMatchesFilters(a) {
   const diary=memoryDiaries.find(d=>d.id===a.diary_id), place=library.locations.find(l=>l.id===a.location_id);
   const query=$('photoSearch').value.trim().toLocaleLowerCase('vi');
   const members=library.albumPhotos.filter(ap=>ap.album_id===a.id);
-  const photoText=members.map(ap=>photoState.all.find(p=>p.id===ap.photo_id)?.caption || '').join(' ');
+  const photoText=query && members.map(ap=>photoState.all.find(p=>p.id===ap.photo_id)?.caption || '').join(' ');
   return (!year || (a.album_month || '').slice(0,4)===year) && (!month || (a.album_month || '').slice(5,7)===month) &&
     (!event || a.event_id===event || diary?.event_id===event) && (!trip || a.trip_id===trip || place?.trip_id===trip) &&
     (!location || a.location_id===location) && (!query || `${a.title} ${place?.name || ''} ${photoText}`.toLocaleLowerCase('vi').includes(query));
 }
 function renderAlbums() {
   const list = $('albumList'); list.replaceChildren();
+  if (web) {
+    list.setAttribute('aria-busy','false');
+    web.updateFilters();
+  }
+  const photosById = new Map(photoState.all.map(p => [p.id,p]));
   const albums=library.albums.filter(albumMatchesFilters);
   $('albumFilterStatus').textContent = `${albums.length} album phù hợp`;
   for (const a of albums) {
-    const count = library.albumPhotos.filter(p => p.album_id === a.id && photoState.all.some(photo=>photo.id===p.photo_id)).length;
+    const photos = library.albumPhotos.filter(p => p.album_id === a.id).map(p => photosById.get(p.photo_id)).filter(Boolean);
+    const count = photos.length;
     const button = memoryButton(`${a.title} · ${count} ảnh`, () => selectAlbum(a.id), 'chip');
-    button.classList.toggle('active', activeAlbum === a.id); list.append(button);
+    button.classList.toggle('active', activeAlbum === a.id);
+    web?.album(button,a,photos);
+    list.append(button);
   }
   if (!albums.length) list.append(node('p',library.albums.length?'Không có album phù hợp.':'Chưa có album. Hãy tạo album đầu tiên.','muted'));
   const actions=$('albumActions'); actions.replaceChildren(); actions.hidden=!activeAlbum;
@@ -1797,10 +1864,11 @@ function selectAlbum(id) {
   const album=library.albums.find(a=>a.id===id);
   if (!album) return;
   if (!albumMatchesFilters(album)) for (const key of ['photoYear','photoMonth','photoEvent','photoTrip','photoLocation','photoSearch']) $(key).value='';
+  if (web && selecting) setSelecting(false);
   activeAlbum=id;
   if ($('eventDialog').open) $('eventDialog').close();
   if ($('libraryDetailDialog').open) $('libraryDetailDialog').close();
-  renderAlbums(); render(); if (isAppShell) showAppScreen('photos'); else $('photos').scrollIntoView();
+  renderAlbums(); render(); if (isAppShell) showAppScreen('photos'); else (web ? $('albumActions') : $('photos')).scrollIntoView();
 }
 function openAlbumForm(item={}) {
   editingAlbum=item.id || ''; const form=$('albumForm'); form.reset(); $('albumError').hidden=true;
@@ -1821,6 +1889,26 @@ $('albumForm').addEventListener('submit',async e=>{
   finally { submit.disabled=false; }
 });
 async function deleteAlbum(id) {
-  if (!confirm('Xoá album này? Ảnh vẫn được giữ trong thư viện.')) return;
+  if (!await confirmRemoval('Xoá album này? Ảnh vẫn được giữ trong thư viện.')) return;
   try { await libraryPost({type:'album',action:'delete',id}); activeAlbum=''; await loadLibrary(); } catch(err) { alert(err.message); }
+}
+
+// The installed app uses its original DOM, styles, controls and native confirmations.
+if (!isAppShell) {
+  const moduleURL = new URL('./story/web.js', import.meta.url);
+  moduleURL.search = new URL(import.meta.url).search;
+  const { setup } = await import(moduleURL);
+  web = setup({ startDate, setMedia, handleFiles,
+    retryMap() {
+      mapInstance?.remove();
+      mapInstance = null;
+      renderTrips();
+    },
+    resizeMap: () => mapInstance?.invalidateSize()
+  });
+  setViewMode('grid');
+}
+checkGate();
+function confirmRemoval(message) {
+  return web ? web.ask(message) : confirm(message);
 }

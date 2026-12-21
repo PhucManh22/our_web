@@ -13,11 +13,27 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600&family=Great+Vibes&family=Playfair+Display:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    // Preserve the existing native and installed PWA shell, including its fonts.
+    const nativePlatform = window.Capacitor?.isNativePlatform?.() === true || location.protocol === 'capacitor:' ||
+      (location.hostname === 'localhost' && location.protocol === 'https:');
+    const standalone = nativePlatform || matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+    document.documentElement.classList.toggle('story', !standalone);
+    const fonts = document.createElement('link');
+    fonts.rel = 'stylesheet';
+    fonts.href = standalone ? "https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600&family=Great+Vibes&family=Playfair+Display:wght@400;500;600;700&display=swap" : 'story/fonts.css?v=__V__';
+    document.head.append(fonts);
+  </script>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="style.css?v=__V__">
+  <script>
+    if (!standalone) {
+      const theme = document.createElement('link');
+      theme.rel = 'stylesheet';
+      theme.href = 'story/web.css?v=__V__';
+      document.head.append(theme);
+    }
+  </script>
 </head>
 <body class="locked">
   <!-- Fixed Single-Screen Fireworks Background -->
